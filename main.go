@@ -439,6 +439,7 @@ func (h *relayHandler) handleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := newConn(ws)
+	defer c.ws.Close()
 
 	switch role {
 	case "server":

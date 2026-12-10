@@ -1,7 +1,11 @@
 package main
 
 import (
+	"io"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
@@ -32,5 +36,31 @@ func TestPendingBufferCanHoldOneMaxSizeMessage(t *testing.T) {
 	}
 	if got := frames[0][0]; got != byte(websocket.BinaryMessage) {
 		t.Fatalf("message type prefix = %d, want %d", got, websocket.BinaryMessage)
+	}
+}
+
+func TestServerDataSocketClosedAfterPeerCloseFrame(t *testing.T) {
+	srv := httptest.NewServer(&relayHandler{reg: newRegistry(10)})
+	defer srv.Close()
+
+	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws?serverId=srv&role=server&connectionId=conn_1&v=2"
+	ws, _, err := websocket.DefaultDialer.Dial(url, nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer ws.Close()
+
+	if err := ws.WriteMessage(websocket.CloseMessage,
+		websocket.FormatCloseMessage(websocket.CloseNormalClosure, "")); err != nil {
+		t.Fatalf("write close frame: %v", err)
+	}
+	if _, _, err := ws.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseNormalClosure) {
+		t.Fatalf("read close reply: %v", err)
+	}
+
+	raw := ws.UnderlyingConn()
+	_ = raw.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := raw.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("relay kept the TCP connection open after the close handshake: read err = %v, want EOF", err)
 	}
 }
